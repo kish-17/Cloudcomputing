@@ -30,39 +30,4 @@ jobs:
         env:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
           JOB_STATUS: ${{ job.status }}
-        run: |
-          python - <<'PY'
-          import json
-          import os
-          import sys
-          import urllib.request
-
-          webhook_url = os.environ.get("SLACK_WEBHOOK_URL")
-          if not webhook_url:
-              print("SLACK_WEBHOOK_URL is not configured; skipping Slack notification.")
-              sys.exit(0)
-
-          repo = os.environ["GITHUB_REPOSITORY"]
-          workflow = os.environ["GITHUB_WORKFLOW"]
-          run_id = os.environ["GITHUB_RUN_ID"]
-          branch = os.environ["GITHUB_REF_NAME"]
-          status = os.environ["JOB_STATUS"]
-          run_url = f"https://github.com/{repo}/actions/runs/{run_id}"
-
-          payload = {
-              "text": (
-                  f"{workflow} finished with status: {status}\n"
-                  f"Repository: {repo}\n"
-                  f"Branch: {branch}\n"
-                  f"Run: {run_url}"
-              )
-          }
-
-          request = urllib.request.Request(
-              webhook_url,
-              data=json.dumps(payload).encode("utf-8"),
-              headers={"Content-Type": "application/json"},
-              method="POST",
-          )
-          urllib.request.urlopen(request, timeout=10)
-          PY
+        run: python scripts/notify_slack.py
