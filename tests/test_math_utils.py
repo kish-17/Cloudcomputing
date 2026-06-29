@@ -1,3 +1,5 @@
+import pytest
+
 from app.math_utils import add, subtract, multiply, divide
 
 
@@ -22,8 +24,5 @@ def test_divide():
 
 
 def test_divide_by_zero():
-    try:
+    with pytest.raises(ValueError):
         divide(5, 0)
-        assert False, "Should have raised ValueError"
-    except ValueError:
-        pass
