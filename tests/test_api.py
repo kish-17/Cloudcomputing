@@ -1,68 +1,97 @@
+import json
+
 import pytest
 
-from app import create_app
+from app import storage
 
 
-@pytest.fixture
-def client():
-    # Gives each test its own fresh app and empty in-memory data.
-    return create_app().test_client()
+def s3_object(item_id):
+    body = storage.s3.get_object(Bucket=storage.BUCKET_NAME, Key=f"{item_id}.json")["Body"].read()
+    return json.loads(body)
 
 
 def test_health_returns_200(client):
-    response = client.get("/health")
+    assert client.get("/health").status_code == 200
+
+
+def test_get_with_id_returns_item(client):
+    client.post("/api/items", json={"id": "apple", "name": "Red Apple"})
+
+    response = client.get("/api/items?id=apple")
 
     assert response.status_code == 200
-    assert response.get_json() is not None
+    assert response.get_json() == {"id": "apple", "name": "Red Apple"}
 
 
-def test_get_items_returns_200_and_empty_list(client):
+def test_get_with_unknown_id_returns_404(client):
+    assert client.get("/api/items?id=ghost").status_code == 404
+
+
+def test_get_with_no_params_returns_all_items(client):
+    client.post("/api/items", json={"id": "apple", "name": "Red Apple"})
+    client.post("/api/items", json={"id": "pear", "name": "Green Pear"})
+
     response = client.get("/api/items")
 
     assert response.status_code == 200
-    assert response.get_json()["items"] == []
+    ids = {item["id"] for item in response.get_json()["items"]}
+    assert ids == {"apple", "pear"}
 
 
-def test_post_item_returns_201_and_created_item(client):
-    response = client.post("/api/items", json={"name": "first item"})
+def test_get_with_bad_parameter_returns_400(client):
+    assert client.get("/api/items?color=red").status_code == 400
+
+
+def test_post_stores_item_in_database_and_s3(client):
+    response = client.post("/api/items", json={"id": "apple", "name": "Red Apple"})
 
     assert response.status_code == 201
-    created = response.get_json()
-    assert created["name"] == "first item"
-    assert "id" in created
+    assert response.get_json() == {"id": "apple", "name": "Red Apple"}
+
+    db_item = storage.get_item("apple")
+    assert db_item == {"id": "apple", "name": "Red Apple"}
+    assert s3_object("apple") == db_item
 
 
-def test_get_one_item_returns_200_and_item(client):
-    created = client.post("/api/items", json={"name": "first item"}).get_json()
+def test_duplicate_post_returns_409(client):
+    client.post("/api/items", json={"id": "apple", "name": "Red Apple"})
 
-    response = client.get(f"/api/items/{created['id']}")
+    response = client.post("/api/items", json={"id": "apple", "name": "Red Apple"})
+
+    assert response.status_code == 409
+
+
+def test_post_without_id_or_name_returns_400(client):
+    assert client.post("/api/items", json={"name": "missing id"}).status_code == 400
+
+
+def test_put_updates_item_in_database_and_s3(client):
+    client.post("/api/items", json={"id": "apple", "name": "Red Apple"})
+
+    response = client.put("/api/items/apple", json={"name": "Green Apple"})
 
     assert response.status_code == 200
-    assert response.get_json() == created
+    assert response.get_json() == {"id": "apple", "name": "Green Apple"}
+
+    db_item = storage.get_item("apple")
+    assert db_item == {"id": "apple", "name": "Green Apple"}
+    assert s3_object("apple") == db_item
 
 
-def test_put_item_returns_200_and_updates_item(client):
-    created = client.post("/api/items", json={"name": "old name"}).get_json()
-
-    response = client.put(f"/api/items/{created['id']}", json={"name": "new name"})
-
-    assert response.status_code == 200
-    updated = response.get_json()
-    assert updated["id"] == created["id"]
-    assert updated["name"] == "new name"
+def test_put_missing_item_returns_404(client):
+    assert client.put("/api/items/ghost", json={"name": "nope"}).status_code == 404
 
 
-def test_delete_item_returns_204_and_removes_item(client):
-    created = client.post("/api/items", json={"name": "delete me"}).get_json()
+def test_delete_removes_item_from_database_and_s3(client):
+    client.post("/api/items", json={"id": "apple", "name": "Red Apple"})
 
-    response = client.delete(f"/api/items/{created['id']}")
+    response = client.delete("/api/items/apple")
 
     assert response.status_code == 204
-    assert client.get(f"/api/items/{created['id']}").status_code == 404
+    assert storage.get_item("apple") is None
+    with pytest.raises(storage.s3.exceptions.NoSuchKey):
+        storage.s3.get_object(Bucket=storage.BUCKET_NAME, Key="apple.json")
 
 
-def test_post_item_without_name_returns_400(client):
-    response = client.post("/api/items", json={})
-
-    assert response.status_code == 400
-    assert "error" in response.get_json()
+def test_delete_missing_item_returns_404(client):
+    assert client.delete("/api/items/ghost").status_code == 404

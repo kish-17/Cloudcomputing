@@ -1,61 +1,58 @@
 from flask import Flask, jsonify, request
 
+from app import storage
+
 
 def create_app():
     app = Flask(__name__)
-    items = {}
-    next_id = 1
+    storage.ensure_table_and_bucket()
 
     @app.get("/health")
     def health():
         return jsonify({"status": "ok"}), 200
 
     @app.get("/api/items")
-    def list_items():
-        return jsonify({"items": list(items.values())}), 200
+    def list_or_get_items():
+        args = request.args
+        if not args:
+            return jsonify({"items": storage.list_items()}), 200
+        if set(args) != {"id"}:
+            return jsonify({"error": "only the 'id' parameter is supported"}), 400
+
+        item = storage.get_item(args["id"])
+        if item is None:
+            return jsonify({"error": "item not found"}), 404
+        return jsonify(item), 200
 
     @app.post("/api/items")
     def create_item():
-        nonlocal next_id
-
         data = request.get_json(silent=True) or {}
+        item_id = data.get("id")
         name = data.get("name")
-        if not name:
-            return jsonify({"error": "name is required"}), 400
+        if not item_id or not name:
+            return jsonify({"error": "id and name are required"}), 400
 
-        item = {"id": next_id, "name": name}
-        items[next_id] = item
-        next_id += 1
-
+        item = {"id": item_id, "name": name}
+        if not storage.save_item(item):
+            return jsonify({"error": "item already exists"}), 409
         return jsonify(item), 201
 
-    @app.get("/api/items/<int:item_id>")
-    def get_item(item_id):
-        item = items.get(item_id)
-        if item is None:
-            return jsonify({"error": "item not found"}), 404
-
-        return jsonify(item), 200
-
-    @app.put("/api/items/<int:item_id>")
+    @app.put("/api/items/<item_id>")
     def update_item(item_id):
-        if item_id not in items:
-            return jsonify({"error": "item not found"}), 404
-
         data = request.get_json(silent=True) or {}
         name = data.get("name")
         if not name:
             return jsonify({"error": "name is required"}), 400
 
-        items[item_id] = {"id": item_id, "name": name}
-        return jsonify(items[item_id]), 200
-
-    @app.delete("/api/items/<int:item_id>")
-    def delete_item(item_id):
-        if item_id not in items:
+        item = {"id": item_id, "name": name}
+        if not storage.update_item(item):
             return jsonify({"error": "item not found"}), 404
+        return jsonify(item), 200
 
-        del items[item_id]
+    @app.delete("/api/items/<item_id>")
+    def delete_item(item_id):
+        if not storage.delete_item(item_id):
+            return jsonify({"error": "item not found"}), 404
         return "", 204
 
     return app
