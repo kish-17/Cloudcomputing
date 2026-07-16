@@ -1,5 +1,8 @@
 #!/usr/bin/env sh
-set -eu
+set -u
 
-docker build -f Dockerfile.test -t cloudcomputing-tests .
-docker run --rm cloudcomputing-tests
+docker compose -f docker-compose.test.yml up --build --exit-code-from tests
+status=$?
+
+docker compose -f docker-compose.test.yml down
+exit $status
